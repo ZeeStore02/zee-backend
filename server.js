@@ -9,10 +9,8 @@ app.use(cors());
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ limit: '5mb', extended: true }));
 
-// Hapus garis miring di akhir agar tidak terjadi double slash (//)
 const FIREBASE_URL = "https://keypengguna-default-rtdb.asia-southeast1.firebasedatabase.app";
 
-// Bersihkan karakter yang dilarang Firebase (. $ # [ ] /)
 function sanitizeKey(str) {
     return str.trim().toLowerCase().replace(/[.#$\[\]\/]/g, '_');
 }
@@ -25,8 +23,9 @@ app.post('/api/saweria-webhook', async (req, res) => {
         const { amount_raw, donator_name } = req.body;
         const nominal = parseInt(amount_raw);
 
-        if (nominal >= 10000 && donator_name) {
-            const totalHari = Math.floor(nominal / 10000) * 30;
+        // Minimal pembayaran 15.000 untuk 30 hari
+        if (nominal >= 15000 && donator_name) {
+            const totalHari = Math.floor(nominal / 15000) * 30;
             const expDate = new Date();
             expDate.setDate(expDate.getDate() + totalHari);
 
@@ -34,11 +33,20 @@ app.post('/api/saweria-webhook', async (req, res) => {
             const cleanName = sanitizeKey(donator_name);
             const expiredDateStr = expDate.toISOString().split('T')[0];
 
-            // Simpan Token berdasarkan Nama Pembeli
+            // Cek apakah nama sudah pernah terdaftar sebelumnya (Deteksi Nama Doble)
+            const checkExisting = await axios.get(`${FIREBASE_URL}/buyers/${cleanName}.json`);
+            let isDuplicate = false;
+            if (checkExisting.data && checkExisting.data.token) {
+                isDuplicate = true;
+                console.log(`[PERINGATAN] Pembayaran dengan nama ganda/doble terdeteksi: ${donator_name}`);
+            }
+
+            // Simpan Data Pembeli
             await axios.put(`${FIREBASE_URL}/buyers/${cleanName}.json`, {
                 token: tokenName,
                 status: "premium",
-                expired: expiredDateStr
+                expired: expiredDateStr,
+                isDuplicate: isDuplicate
             });
 
             await axios.put(`${FIREBASE_URL}/tokens/${tokenName}.json`, {
@@ -53,7 +61,7 @@ app.post('/api/saweria-webhook', async (req, res) => {
     }
 });
 
-// ENDPOINT CEK TOKEN OTOMATIS (DENGAN KUNCI DEVICE ID PERMANEN)
+// ENDPOINT CEK TOKEN OTOMATIS (DENGAN PERINGATAN NAMA DOBLE)
 app.post('/api/check-token', async (req, res) => {
     const { buyerName, deviceId } = req.body;
     
@@ -64,7 +72,6 @@ app.post('/api/check-token', async (req, res) => {
         const cleanName = sanitizeKey(buyerName);
         const checkRes = await axios.get(`${FIREBASE_URL}/buyers/${cleanName}.json`);
         
-        // 1. Cek Apakah Transaksi Ada di Firebase
         if (!checkRes.data || !checkRes.data.token) {
             return res.status(404).json({ 
                 success: false, 
@@ -73,8 +80,14 @@ app.post('/api/check-token', async (req, res) => {
         }
 
         const buyerData = checkRes.data;
+        let warningMessage = null;
 
-        // 2. Jika Token Belum Terikat ke Device ID Mana Pun (Klaim Pertama Kali)
+        // Berikan peringatan jika nama pembeli terdeteksi dobel di database
+        if (buyerData.isDuplicate) {
+            warningMessage = "⚠️ Peringatan: Nama pembeli ini terdeteksi sama/doble dengan transaksi sebelumnya.";
+        }
+
+        // Jika Token Belum Terikat ke Device ID Mana Pun
         if (!buyerData.deviceId) {
             await axios.patch(`${FIREBASE_URL}/buyers/${cleanName}.json`, {
                 deviceId: deviceId
@@ -83,16 +96,18 @@ app.post('/api/check-token', async (req, res) => {
             return res.json({
                 success: true,
                 token: buyerData.token,
-                expired: buyerData.expired
+                expired: buyerData.expired,
+                warning: warningMessage
             });
         }
 
-        // 3. Jika Sudah Terikat, Cocokkan Device ID
+        // Jika Sudah Terikat, Cocokkan Device ID
         if (buyerData.deviceId === deviceId) {
             return res.json({
                 success: true,
                 token: buyerData.token,
-                expired: buyerData.expired
+                expired: buyerData.expired,
+                warning: warningMessage
             });
         } else {
             return res.status(403).json({ 
@@ -106,7 +121,7 @@ app.post('/api/check-token', async (req, res) => {
     }
 });
 
-// ENDPOINT KLAIM FREE (Fixed Token Konsisten)
+// ENDPOINT KLAIM FREE
 app.post('/api/claim-free', async (req, res) => {
     const { deviceId } = req.body;
     if (!deviceId) return res.status(400).json({ success: false, message: "Device ID tidak ditemukan!" });
@@ -116,7 +131,6 @@ app.post('/api/claim-free', async (req, res) => {
         const checkRes = await axios.get(`${FIREBASE_URL}/free_claims/${cleanDeviceId}.json`);
         const now = new Date();
 
-        // 1. CEK BAHWA PERANGKAT SUDAH PERNAH KLAIM & BATAS 30 HARI
         if (checkRes.data && checkRes.data.last_claimed) {
             const lastClaimedDate = new Date(checkRes.data.last_claimed);
             const diffDays = Math.floor((now - lastClaimedDate) / (1000 * 60 * 60 * 24));
@@ -145,7 +159,6 @@ app.post('/api/claim-free', async (req, res) => {
             }
         }
 
-        // 2. KLAIM BARU (JIKA BELUM PERNAH KLAIM ATAU SUDAH > 30 HARI)
         const expDate = new Date();
         expDate.setDate(expDate.getDate() + 12);
         const expiredFormatted = expDate.toISOString().split('T')[0];
@@ -188,7 +201,7 @@ app.get('/api/get-chats', async (req, res) => {
     }
 });
 
-// ENDPOINT KIRIM KOMENTAR MEMBER (TANGGAL & JAM WIB)
+// ENDPOINT KIRIM KOMENTAR MEMBER
 app.post('/api/send-chat', async (req, res) => {
     const { name, message, image } = req.body;
     
@@ -198,19 +211,8 @@ app.post('/api/send-chat', async (req, res) => {
 
     try {
         const now = new Date();
-        
-        const dateFormatted = now.toLocaleDateString('id-ID', {
-            timeZone: 'Asia/Jakarta',
-            day: '2-digit',
-            month: 'short'
-        });
-
-        const timeFormatted = now.toLocaleTimeString('id-ID', { 
-            timeZone: 'Asia/Jakarta',
-            hour: '2-digit', 
-            minute: '2-digit',
-            hour12: false
-        });
+        const dateFormatted = now.toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta', day: '2-digit', month: 'short' });
+        const timeFormatted = now.toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', hour12: false });
 
         const fullTimeFormat = `${dateFormatted}, ${timeFormatted}`;
         const chatId = Date.now();
@@ -221,19 +223,15 @@ app.post('/api/send-chat', async (req, res) => {
             time: fullTimeFormat
         };
 
-        if (image) {
-            payload.image = image;
-        }
+        if (image) payload.image = image;
 
         await axios.put(`${FIREBASE_URL}/chats/${chatId}.json`, payload);
-
         return res.json({ success: true });
     } catch (err) {
         res.status(500).json({ success: false, message: "Gagal menyimpan pesan." });
     }
 });
 
-// Kompatibel untuk Vercel Serverless & Localhost
 if (require.main === module) {
     const PORT = process.env.PORT || 3000;
     app.listen(PORT, () => console.log(`Server berjalan di port ${PORT}`));
