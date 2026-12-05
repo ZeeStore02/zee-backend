@@ -11,6 +11,24 @@ app.use(express.urlencoded({ limit: '5mb', extended: true }));
 
 const FIREBASE_URL = "https://keypengguna-default-rtdb.asia-southeast1.firebasedatabase.app";
 
+// KONFIGURASI TELEGRAM BOT
+const TELEGRAM_BOT_TOKEN = "9170581801:AAGe3Pdx4k_iJwUe4KbpjuQRCfPZcXKThU";
+const TELEGRAM_CHAT_ID = "8268027904";
+
+// Fungsi helper untuk kirim pesan ke Telegram
+async function sendTelegramNotification(text) {
+    try {
+        const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
+        await axios.post(url, {
+            chat_id: TELEGRAM_CHAT_ID,
+            text: text,
+            parse_mode: "Markdown"
+        });
+    } catch (error) {
+        console.error("Gagal kirim Telegram:", error.message);
+    }
+}
+
 function sanitizeKey(str) {
     return str.trim().toLowerCase().replace(/[.#$\[\]\/]/g, '_');
 }
@@ -53,6 +71,16 @@ app.post('/api/saweria-webhook', async (req, res) => {
                 status: "premium",
                 expired: expiredDateStr
             });
+
+            // 🔔 KIRIM NOTIFIKASI KE TELEGRAM
+            const msg = `🔥 *PEMBAYARAN SAWERIA BERHASIL!* 🔥\n\n` +
+                        `👤 Nama: ${donator_name}\n` +
+                        `💰 Nominal: Rp ${nominal.toLocaleString('id-ID')}\n` +
+                        `🔑 Key: \`${tokenName}\`\n` +
+                        `⏳ Expired: ${expiredDateStr}` +
+                        (isDuplicate ? `\n\n⚠️ *Peringatan: Nama pembeli ganda!*` : ``);
+            
+            await sendTelegramNotification(msg);
         }
         return res.status(200).json({ status: "success" });
     } catch (error) {
@@ -174,6 +202,14 @@ app.post('/api/claim-free', async (req, res) => {
             token: tokenFreeName,
             expired: expiredFormatted
         });
+
+        // 🔔 KIRIM NOTIFIKASI KLAIM FREE KE TELEGRAM
+        const freeMsg = `👤 *KLAIM FREE KEY BARU!* 👤\n\n` +
+                        `📱 Device ID: \`${deviceId}\`\n` +
+                        `🔑 Key: \`${tokenFreeName}\`\n` +
+                        `⏳ Expired: ${expiredFormatted}`;
+        
+        await sendTelegramNotification(freeMsg);
 
         return res.json({ 
             success: true, 
