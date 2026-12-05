@@ -1,4 +1,4 @@
-Const express = require('express');
+const express = require('express');
 const axios = require('axios');
 const cors = require('cors');
 const app = express();
@@ -238,5 +238,3 @@ if (require.main === module) {
 }
 
 module.exports = app;
-nst now = new Date();
-        const dateFormatted = now.toLocaleDateSt
