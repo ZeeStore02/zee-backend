@@ -17,12 +17,11 @@ function sanitizeKey(str) {
 
 app.get('/', (req, res) => res.send("Server ZEE STORE Active"));
 
-// WEBHOOK SOCIABUZZ (Menerima pembayaran)
-app.post('/api/sociabuzz-webhook', async (req, res) => {
+// WEBHOOK SAWERIA (Menerima pembayaran)
+app.post('/api/saweria-webhook', async (req, res) => {
     try {
-        // Mengambil nominal & nama dari format JSON SociaBuzz
-        const nominal = parseInt(req.body.amount || req.body.amount_raw || 0);
-        const donator_name = req.body.supporter || req.body.donator_name;
+        const { amount_raw, donator_name } = req.body;
+        const nominal = parseInt(amount_raw);
 
         // Minimal pembayaran 15.000 untuk 30 hari
         if (nominal >= 15000 && donator_name) {
@@ -39,7 +38,7 @@ app.post('/api/sociabuzz-webhook', async (req, res) => {
             let isDuplicate = false;
             if (checkExisting.data && checkExisting.data.token) {
                 isDuplicate = true;
-                console.log(`GUNAKANLAH NAMA LAIN KARENA NAMA TERSEBUT DI BLOKIR OLEH ADMIN: ${donator_name}`);
+                console.log(`[PERINGATAN] Pembayaran dengan nama ganda/doble terdeteksi: ${donator_name}`);
             }
 
             // Simpan Data Pembeli
@@ -61,7 +60,6 @@ app.post('/api/sociabuzz-webhook', async (req, res) => {
         return res.status(500).json({ status: "error", message: error.message });
     }
 });
-
 
 // ENDPOINT CEK TOKEN OTOMATIS (DENGAN PERINGATAN NAMA DOBLE)
 app.post('/api/check-token', async (req, res) => {
